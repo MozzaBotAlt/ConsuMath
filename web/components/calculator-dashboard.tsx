@@ -6,15 +6,15 @@ import { ThresholdAdmin } from "@/components/threshold-admin"
 import { defaultGrades, gradeForMark, subjectGroups, subjects, type GradeBand } from "@/lib/grade-data"
 
 type PaperDefinition = { name: string; maxMark: number; weightPercent?: number }
-type SubjectState = { enabled: boolean; mark: string; paperMarks: string[]; paperSpecs: PaperDefinition[]; target: string; creditHours: string }
+type SubjectState = { enabled: boolean; mark: string; paperMarks: string[]; paperSpecs: PaperDefinition[]; useCustomPapers: boolean; target: string; creditHours: string }
 
 const initialSubjects: Record<string, SubjectState> = Object.fromEntries(subjects.map((subject) => [
   subject.name,
-  { enabled: subject.compulsory ?? subject.name === "Pendidikan Islam", mark: "", paperMarks: (subject.papers ?? []).map(() => ""), paperSpecs: (subject.papers ?? []).map((paper) => ({ ...paper })), target: "A", creditHours: "1" },
+  { enabled: subject.compulsory ?? subject.name === "Pendidikan Islam", mark: "", paperMarks: (subject.papers ?? []).map(() => ""), paperSpecs: (subject.papers ?? []).map((paper) => ({ ...paper })), useCustomPapers: false, target: "A", creditHours: "1" },
 ]))
 
 function getSubjectMark(subject: (typeof subjects)[number], state: SubjectState) {
-  const papers = subject.papers ?? state.paperSpecs ?? []
+  const papers = subject.papers && !state.useCustomPapers ? subject.papers : state.paperSpecs ?? []
   if (!papers.length) return state.mark === "" ? null : Number(state.mark)
   if (state.paperMarks.length !== papers.length || state.paperMarks.some((mark) => mark === "")) return null
 
@@ -145,7 +145,8 @@ export function CalculatorDashboard() {
                             {groupSubjects.map((subject) => {
                               const state = subjectState[subject.name]
                               const customSpecs = state.paperSpecs ?? []
-                              const paperSpecs = subject.papers ?? customSpecs
+                              const usesCustomFormula = !subject.papers || state.useCustomPapers
+                              const paperSpecs = usesCustomFormula ? customSpecs : subject.papers ?? []
                               const mark = getSubjectMark(subject, state)
                               const current = mark === null || mark < 0 || mark > 100 ? null : gradeForMark(mark, grades)
                               const target = grades.find((grade) => grade.grade === state.target) ?? grades[1]
@@ -166,20 +167,21 @@ export function CalculatorDashboard() {
                                   <div className="target-cell"><select id={`target-${subject.name}`} aria-label={`Gred sasaran ${subject.name}`} disabled={!state.enabled} value={state.target} onChange={(event) => updateSubject(subject.name, { target: event.target.value })} className="grade-select">{grades.map((grade) => <option key={grade.grade} value={grade.grade}>{grade.grade}</option>)}</select><span className="target-mark">{target.minMark}</span></div>
                                   <div className="gap-cell" aria-label={gap === null ? "Belum ada markah semasa" : gap > 0 ? `Perlu ${gap.toFixed(1)} markah lagi` : "Sasaran dicapai"}>{gap === null ? <span className="text-muted">—</span> : gap > 0 ? <span className="gap-up"><ArrowUpRight size={13} />{gap.toFixed(1)}</span> : <span className="gap-met"><ArrowDownRight size={13} />{Math.abs(gap).toFixed(1)}</span>}</div>
                                   </div>
+                                  {subject.papers && !state.useCustomPapers && <button type="button" disabled={!state.enabled} onClick={() => updateSubject(subject.name, { mark: "", useCustomPapers: true })} className="self-start px-4 pb-2.5 text-left text-[11px] text-primary underline-offset-4 hover:underline disabled:opacity-50 sm:px-6">Sesuaikan formula kertas untuk subjek ini</button>}
                                   {(subject.papers || paperSpecs.length > 0) && (
                                     <details className="border-t border-line/60 px-4 py-2.5 sm:px-6">
-                                      <summary className="w-fit cursor-pointer text-xs text-primary underline-offset-4 hover:underline">Masukkan markah kertas{subject.papers ? " rasmi" : " tersuai"}</summary>
+                                      <summary className="w-fit cursor-pointer text-xs text-primary underline-offset-4 hover:underline">Masukkan markah kertas{usesCustomFormula ? " tersuai" : " rasmi"}</summary>
                                       <div className="grid grid-cols-2 gap-3 py-3 sm:grid-cols-4">
                                         {paperSpecs.map((paper, index) => (
                                           <div key={`${subject.name}-${index}`} className="flex flex-col gap-2 text-xs text-muted">
-                                            {subject.papers ? <span>{paper.name} · maks. {paper.maxMark}{paper.weightPercent ? ` · ${paper.weightPercent}%` : ""}</span> : (
+                                            {!usesCustomFormula ? <span>{paper.name} · maks. {paper.maxMark}{paper.weightPercent ? ` · ${paper.weightPercent}%` : ""}</span> : (
                                               <div className="flex items-center gap-1.5">
                                                 <label className="sr-only" htmlFor={`paper-name-${subject.name}-${index}`}>Nama kertas {index + 1} {subject.name}</label>
                                                 <input id={`paper-name-${subject.name}-${index}`} aria-label={`Nama kertas ${index + 1} ${subject.name}`} value={paper.name} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperSpecs: customSpecs.map((item, paperIndex) => paperIndex === index ? { ...item, name: event.target.value } : item) })} className="mark-input min-w-0 w-full text-left" />
                                                 <button type="button" aria-label={`Buang kertas ${paper.name} ${subject.name}`} disabled={!state.enabled} onClick={() => updateSubject(subject.name, { paperSpecs: customSpecs.filter((_, paperIndex) => paperIndex !== index), paperMarks: state.paperMarks.filter((_, paperIndex) => paperIndex !== index) })} className="icon-button shrink-0">×</button>
                                               </div>
                                             )}
-                                            {!subject.papers && <div className="flex flex-wrap items-center gap-2">
+                                            {usesCustomFormula && <div className="flex flex-wrap items-center gap-2">
                                               <label className="flex items-center gap-2">Maksimum
                                                 <input aria-label={`Markah maksimum ${paper.name} ${subject.name}`} type="number" min={1} max={1000} value={paper.maxMark} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperSpecs: customSpecs.map((item, paperIndex) => paperIndex === index ? { ...item, maxMark: Number(event.target.value) } : item) })} className="mark-input w-20 text-left" />
                                               </label>
@@ -192,11 +194,11 @@ export function CalculatorDashboard() {
                                           </div>
                                         ))}
                                       </div>
-                                      {!subject.papers && <div className="flex flex-wrap items-center gap-2 pb-3">
+                                      {usesCustomFormula ? <div className="flex flex-wrap items-center gap-2 pb-3">
                                         <button type="button" disabled={!state.enabled} onClick={() => updateSubject(subject.name, { mark: "", paperSpecs: [...customSpecs, { name: `K${customSpecs.length + 1}`, maxMark: 100 }], paperMarks: [...state.paperMarks, ""] })} className="button-tertiary">Tambah kertas</button>
+                                        {subject.papers && <button type="button" disabled={!state.enabled} onClick={() => updateSubject(subject.name, { useCustomPapers: false })} className="button-tertiary">Kembali ke formula rasmi</button>}
                                         <p className="text-[11px] text-muted">Berat pilihan: jika semua kertas diberi berat, markah akhir ialah purata peratus berwajaran; jika tidak, jumlah markah diperoleh ÷ jumlah maksimum × 100.</p>
-                                      </div>}
-                                      {subject.papers && <p className="text-[11px] leading-relaxed text-muted">Markah akhir dikira menggunakan formula kertas dalam Lampiran A sumber rasmi. Lengkapkan semua kertas untuk mengira PNG.</p>}
+                                      </div> : <p className="text-[11px] leading-relaxed text-muted">Markah akhir dikira menggunakan formula kertas dalam Lampiran A sumber rasmi. Lengkapkan semua kertas untuk mengira PNG.</p>}
                                     </details>
                                   )}
                                   {!subject.papers && paperSpecs.length === 0 && <button type="button" disabled={!state.enabled} onClick={() => updateSubject(subject.name, { mark: "", paperSpecs: [{ name: "K1", maxMark: 100 }], paperMarks: [""] })} className="self-start px-4 pb-2.5 text-left text-[11px] text-primary underline-offset-4 hover:underline sm:px-6">Tambah formula kertas tersuai</button>}
