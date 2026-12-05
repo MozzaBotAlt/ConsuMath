@@ -5,12 +5,28 @@ import { ArrowDownRight, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp,
 import { ThresholdAdmin } from "@/components/threshold-admin"
 import { defaultGrades, gradeForMark, subjectGroups, subjects, type GradeBand } from "@/lib/grade-data"
 
-type SubjectState = { enabled: boolean; mark: string; target: string; creditHours: string }
+type SubjectState = { enabled: boolean; mark: string; paperMarks: string[]; target: string; creditHours: string }
 
 const initialSubjects: Record<string, SubjectState> = Object.fromEntries(subjects.map((subject) => [
   subject.name,
-  { enabled: subject.compulsory ?? subject.name === "Pendidikan Islam", mark: "", target: "A", creditHours: "1" },
+  { enabled: subject.compulsory ?? subject.name === "Pendidikan Islam", mark: "", paperMarks: (subject.papers ?? []).map(() => ""), target: "A", creditHours: "1" },
 ]))
+
+function getSubjectMark(subject: (typeof subjects)[number], state: SubjectState) {
+  if (!subject.papers?.length) return state.mark === "" ? null : Number(state.mark)
+  if (state.paperMarks.length !== subject.papers.length || state.paperMarks.some((mark) => mark === "")) return null
+
+  const values = state.paperMarks.map(Number)
+  if (values.some((mark, index) => !Number.isFinite(mark) || mark < 0 || mark > subject.papers![index].maxMark)) return null
+
+  if (subject.papers.every((paper) => paper.weightPercent !== undefined)) {
+    return subject.papers.reduce((sum, paper, index) => sum + (values[index] / paper.maxMark) * (paper.weightPercent ?? 0), 0)
+  }
+
+  const totalMark = values.reduce((sum, value) => sum + value, 0)
+  const totalPossible = subject.papers.reduce((sum, paper) => sum + paper.maxMark, 0)
+  return (totalMark / totalPossible) * 100
+}
 
 function formatPng(value: number | null) {
   return value === null ? "—" : value.toFixed(2)
@@ -30,9 +46,9 @@ export function CalculatorDashboard() {
   const activeSubjects = subjects.filter((subject) => subjectState[subject.name].enabled)
   const currentResults = useMemo(() => activeSubjects.flatMap((subject) => {
     const state = subjectState[subject.name]
-    const mark = Number(state.mark)
+    const mark = getSubjectMark(subject, state)
     const creditHours = Number(state.creditHours)
-    if (!state.mark || !Number.isFinite(mark) || mark < 0 || mark > 100 || !Number.isFinite(creditHours) || creditHours <= 0) return []
+    if (mark === null || !Number.isFinite(mark) || mark < 0 || mark > 100 || !Number.isFinite(creditHours) || creditHours <= 0) return []
     return [{ point: gradeForMark(mark, grades).point, creditHours }]
   }), [activeSubjects, grades, subjectState])
   const targetResults = useMemo(() => activeSubjects.flatMap((subject) => {
@@ -102,11 +118,11 @@ export function CalculatorDashboard() {
                 <SummaryCard label="Subjek aktif" value={String(activeSubjects.length).padStart(2, "0")} meta="Boleh ubah ikut pakej anda" />
               </section>
 
-              <div className="subtle-panel flex items-start gap-3 px-4 py-3.5"><CircleHelp size={16} className="mt-0.5 shrink-0 text-primary" /><p className="text-xs leading-relaxed text-muted">PNG = Σ(mata nilaian × jam kredit) ÷ Σ(jam kredit). Isi jam kredit sebenar setiap subjek; nilai awal 1 hanya untuk simulasi. Skala gred masih boleh disemak oleh pentadbir di tab Admin.</p></div>
+              <div className="subtle-panel flex items-start gap-3 px-4 py-3.5"><CircleHelp size={16} className="mt-0.5 shrink-0 text-primary" /><p className="text-xs leading-relaxed text-muted">PNG = Σ(mata nilaian × jam kredit) ÷ Σ(jam kredit). Bagi subjek dalam Lampiran A, markah kertas dikira terus mengikut formula SPM rasmi; subjek lain menerima markah akhir /100. Isi jam kredit sebenar setiap subjek; nilai awal 1 hanya untuk simulasi. Sempadan gred PNG boleh disemak oleh pentadbir.</p></div>
 
               <section className="panel overflow-hidden">
                 <div className="flex flex-col justify-between gap-3 border-b border-line px-4 py-4 sm:flex-row sm:items-center sm:px-6">
-                  <div><h2 className="font-semibold">Subjek SPM</h2><p className="mt-1 text-xs text-muted">Tandakan subjek yang diambil. Masukkan markah akhir 0–100 selepas pemberat kertas dalam panduan digunakan.</p></div>
+                  <div><h2 className="font-semibold">Subjek SPM</h2><p className="mt-1 text-xs text-muted">Tandakan subjek yang diambil. Untuk subjek dengan formula sumber, buka “Masukkan markah kertas”; markah akhir akan dikira automatik.</p></div>
                   <button type="button" onClick={() => setSubjectState((previous) => Object.fromEntries(Object.entries(previous).map(([name, value]) => [name, { ...value, enabled: true }])))} className="button-tertiary"><Check size={14} /> Pilih semua</button>
                 </div>
                 <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_285px]">
@@ -118,25 +134,45 @@ export function CalculatorDashboard() {
                         <details key={group} open className="group/section">
                           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
                             <div className="flex items-center gap-3"><ChevronDown size={15} className="text-muted transition-transform group-open/section:rotate-0 -rotate-90" /><span className="text-sm font-medium">{group}</span><span className="rounded-full border border-line px-2 py-0.5 text-[10px] tabular-nums text-muted">{enabledCount}/{groupSubjects.length}</span></div>
-                            <span className="hidden text-[10px] uppercase tracking-[0.12em] text-muted sm:inline">DIPILIH / MARKAH / KREDIT / SASARAN</span>
+                            <span className="hidden text-[10px] uppercase tracking-[0.12em] text-muted sm:inline">PILIH / KIRAAN / KREDIT / SASARAN</span>
                           </summary>
                           <div className="flex flex-col">
                             {groupSubjects.map((subject) => {
                               const state = subjectState[subject.name]
-                              const current = state.mark === "" ? null : gradeForMark(Number(state.mark), grades)
+                              const mark = getSubjectMark(subject, state)
+                              const current = mark === null || mark < 0 || mark > 100 ? null : gradeForMark(mark, grades)
                               const target = grades.find((grade) => grade.grade === state.target) ?? grades[1]
-                              const gap = state.mark === "" ? null : target.minMark - Number(state.mark)
+                              const gap = mark === null ? null : target.minMark - mark
                               return (
-                                <div key={subject.name} className={`subject-row ${state.enabled ? "" : "subject-row-disabled"}`}>
+                                <div key={subject.name} className="flex flex-col">
+                                  <div className={`subject-row ${state.enabled ? "" : "subject-row-disabled"}`}>
                                   <button type="button" aria-label={`${state.enabled ? "Nyahpilih" : "Pilih"} ${subject.name}`} aria-pressed={state.enabled} onClick={() => updateSubject(subject.name, { enabled: !state.enabled })} className={`subject-toggle ${state.enabled ? "subject-toggle-on" : ""}`}><Check size={12} /></button>
-                                  <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{subject.name}</div><div className="mt-1 text-[11px] text-muted">{current ? `Gred semasa ${current.grade}` : subject.compulsory ? "Subjek teras" : "Pilihan"}</div></div>
-                                  <label className="sr-only" htmlFor={`mark-${subject.name}`}>Markah semasa {subject.name}</label>
-                                  <div className="mark-cell"><input id={`mark-${subject.name}`} aria-label={`Markah semasa ${subject.name}`} type="number" inputMode="decimal" min={0} max={100} placeholder="—" value={state.mark} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { mark: event.target.value })} className="mark-input" /><span className="text-[10px] text-muted">/100</span></div>
+                                  <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{subject.name}</div><div className="mt-1 text-[11px] text-muted">{current ? `Gred semasa ${current.grade}` : subject.papers ? "Kiraan kertas rasmi" : subject.compulsory ? "Subjek teras" : "Pilihan"}</div></div>
+                                  {subject.papers ? (
+                                    <div className="mark-cell" aria-label={mark === null ? `Markah akhir ${subject.name} belum lengkap` : `Markah akhir ${subject.name}: ${mark.toFixed(2)} daripada 100`}><span className="font-mono text-xs tabular-nums">{mark === null ? "—" : mark.toFixed(1)}</span><span className="text-[10px] text-muted">/100</span></div>
+                                  ) : (
+                                    <><label className="sr-only" htmlFor={`mark-${subject.name}`}>Markah akhir {subject.name}</label><div className="mark-cell"><input id={`mark-${subject.name}`} aria-label={`Markah akhir ${subject.name}`} type="number" inputMode="decimal" min={0} max={100} placeholder="—" value={state.mark} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { mark: event.target.value })} className="mark-input" /><span className="text-[10px] text-muted">/100</span></div></>
+                                  )}
                                   <label className="sr-only" htmlFor={`credit-${subject.name}`}>Jam kredit {subject.name}</label>
                                   <div className="credit-cell"><input id={`credit-${subject.name}`} aria-label={`Jam kredit ${subject.name}`} title="Jam kredit subjek" type="number" inputMode="decimal" min={0.1} max={40} step="0.1" value={state.creditHours} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { creditHours: event.target.value })} className="mark-input credit-input" /><span className="text-[10px] text-muted">jam</span></div>
                                   <label className="sr-only" htmlFor={`target-${subject.name}`}>Gred sasaran {subject.name}</label>
                                   <div className="target-cell"><select id={`target-${subject.name}`} aria-label={`Gred sasaran ${subject.name}`} disabled={!state.enabled} value={state.target} onChange={(event) => updateSubject(subject.name, { target: event.target.value })} className="grade-select">{grades.map((grade) => <option key={grade.grade} value={grade.grade}>{grade.grade}</option>)}</select><span className="target-mark">{target.minMark}</span></div>
-                                  <div className="gap-cell" aria-label={gap === null ? "Belum ada markah semasa" : gap > 0 ? `Perlu ${gap} markah lagi` : "Sasaran dicapai"}>{gap === null ? <span className="text-muted">—</span> : gap > 0 ? <span className="gap-up"><ArrowUpRight size={13} />{gap}</span> : <span className="gap-met"><ArrowDownRight size={13} />{Math.abs(gap)}</span>}</div>
+                                  <div className="gap-cell" aria-label={gap === null ? "Belum ada markah semasa" : gap > 0 ? `Perlu ${gap.toFixed(1)} markah lagi` : "Sasaran dicapai"}>{gap === null ? <span className="text-muted">—</span> : gap > 0 ? <span className="gap-up"><ArrowUpRight size={13} />{gap.toFixed(1)}</span> : <span className="gap-met"><ArrowDownRight size={13} />{Math.abs(gap).toFixed(1)}</span>}</div>
+                                  </div>
+                                  {subject.papers && (
+                                    <details className="border-t border-line/60 px-4 py-2.5 sm:px-6">
+                                      <summary className="w-fit cursor-pointer text-xs text-primary underline-offset-4 hover:underline">Masukkan markah kertas</summary>
+                                      <div className="grid grid-cols-2 gap-3 py-3 sm:grid-cols-4">
+                                        {subject.papers.map((paper, index) => (
+                                          <label key={paper.name} className="flex flex-col gap-1.5 text-xs text-muted">
+                                            <span>{paper.name} · maks. {paper.maxMark}{paper.weightPercent ? ` · ${paper.weightPercent}%` : ""}</span>
+                                            <input aria-label={`${paper.name} ${subject.name}`} type="number" inputMode="decimal" min={0} max={paper.maxMark} step="any" placeholder="Markah" value={state.paperMarks[index] ?? ""} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperMarks: state.paperMarks.map((value, paperIndex) => paperIndex === index ? event.target.value : value) })} className="mark-input w-full text-left" />
+                                          </label>
+                                        ))}
+                                      </div>
+                                      <p className="text-[11px] leading-relaxed text-muted">Markah akhir dikira menggunakan formula kertas dalam Lampiran A sumber rasmi. Lengkapkan semua kertas untuk mengira PNG.</p>
+                                    </details>
+                                  )}
                                 </div>
                               )
                             })}
@@ -161,7 +197,7 @@ export function CalculatorDashboard() {
                     </div>
                   </aside>
                 </div>
-                <footer className="flex flex-col items-start justify-between gap-3 border-t border-line px-4 py-3 text-[11px] text-muted sm:flex-row sm:items-center sm:px-6"><span>Rujukan: <a className="text-primary underline-offset-4 hover:underline" href="https://sites.google.com/view/uppmcentermrsmsemporna/panduan-pengiraan-png-markah" target="_blank" rel="noreferrer">Panduan Pengiraan PNG UPPM MRSM Semporna</a></span><button type="button" onClick={() => { setSubjectState(initialSubjects); setGrades(defaultGrades.map((grade) => ({ ...grade }))) }} className="button-tertiary">Set semula</button></footer>
+                <footer className="flex flex-col items-start justify-between gap-3 border-t border-line px-4 py-3 text-[11px] text-muted sm:flex-row sm:items-center sm:px-6"><span>Rujukan: <a className="text-primary underline-offset-4 hover:underline" href="https://sites.google.com/view/uppmcentermrsmsemporna/panduan-pengiraan-png-markah" target="_blank" rel="noreferrer">Panduan Pengiraan PNG UPPM MRSM Semporna</a> · Lampiran A (markah SPM)</span><button type="button" onClick={() => { setSubjectState(initialSubjects); setGrades(defaultGrades.map((grade) => ({ ...grade }))) }} className="button-tertiary">Set semula</button></footer>
               </section>
               <footer className="flex flex-col gap-1 pb-5 text-[11px] leading-relaxed text-muted sm:flex-row sm:items-center sm:justify-between"><span>PNG MRSM ialah alat perancangan pelajar, bukan keputusan rasmi.</span><span>Semak dengan guru atau maktab anda.</span></footer>
             </div>
