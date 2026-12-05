@@ -5,26 +5,31 @@ import { ArrowDownRight, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp,
 import { ThresholdAdmin } from "@/components/threshold-admin"
 import { defaultGrades, gradeForMark, subjectGroups, subjects, type GradeBand } from "@/lib/grade-data"
 
-type SubjectState = { enabled: boolean; mark: string; paperMarks: string[]; target: string; creditHours: string }
+type PaperDefinition = { name: string; maxMark: number; weightPercent?: number }
+type SubjectState = { enabled: boolean; mark: string; paperMarks: string[]; paperSpecs: PaperDefinition[]; target: string; creditHours: string }
 
 const initialSubjects: Record<string, SubjectState> = Object.fromEntries(subjects.map((subject) => [
   subject.name,
-  { enabled: subject.compulsory ?? subject.name === "Pendidikan Islam", mark: "", paperMarks: (subject.papers ?? []).map(() => ""), target: "A", creditHours: "1" },
+  { enabled: subject.compulsory ?? subject.name === "Pendidikan Islam", mark: "", paperMarks: (subject.papers ?? []).map(() => ""), paperSpecs: (subject.papers ?? []).map((paper) => ({ ...paper })), target: "A", creditHours: "1" },
 ]))
 
 function getSubjectMark(subject: (typeof subjects)[number], state: SubjectState) {
-  if (!subject.papers?.length) return state.mark === "" ? null : Number(state.mark)
-  if (state.paperMarks.length !== subject.papers.length || state.paperMarks.some((mark) => mark === "")) return null
+  const papers = subject.papers ?? state.paperSpecs ?? []
+  if (!papers.length) return state.mark === "" ? null : Number(state.mark)
+  if (state.paperMarks.length !== papers.length || state.paperMarks.some((mark) => mark === "")) return null
 
   const values = state.paperMarks.map(Number)
-  if (values.some((mark, index) => !Number.isFinite(mark) || mark < 0 || mark > subject.papers![index].maxMark)) return null
+  if (papers.some((paper) => !Number.isFinite(paper.maxMark) || paper.maxMark <= 0)
+    || values.some((mark, index) => !Number.isFinite(mark) || mark < 0 || mark > papers[index].maxMark)) return null
 
-  if (subject.papers.every((paper) => paper.weightPercent !== undefined)) {
-    return subject.papers.reduce((sum, paper, index) => sum + (values[index] / paper.maxMark) * (paper.weightPercent ?? 0), 0)
+  if (papers.every((paper) => paper.weightPercent !== undefined)) {
+    const totalWeight = papers.reduce((sum, paper) => sum + (paper.weightPercent ?? 0), 0)
+    if (totalWeight <= 0) return null
+    return papers.reduce((sum, paper, index) => sum + (values[index] / paper.maxMark) * (paper.weightPercent ?? 0), 0) / totalWeight * 100
   }
 
   const totalMark = values.reduce((sum, value) => sum + value, 0)
-  const totalPossible = subject.papers.reduce((sum, paper) => sum + paper.maxMark, 0)
+  const totalPossible = papers.reduce((sum, paper) => sum + paper.maxMark, 0)
   return (totalMark / totalPossible) * 100
 }
 
@@ -118,11 +123,11 @@ export function CalculatorDashboard() {
                 <SummaryCard label="Subjek aktif" value={String(activeSubjects.length).padStart(2, "0")} meta="Boleh ubah ikut pakej anda" />
               </section>
 
-              <div className="subtle-panel flex items-start gap-3 px-4 py-3.5"><CircleHelp size={16} className="mt-0.5 shrink-0 text-primary" /><p className="text-xs leading-relaxed text-muted">PNG = Σ(mata nilaian × jam kredit) ÷ Σ(jam kredit). Bagi subjek dalam Lampiran A, markah kertas dikira terus mengikut formula SPM rasmi; subjek lain menerima markah akhir /100. Isi jam kredit sebenar setiap subjek; nilai awal 1 hanya untuk simulasi. Sempadan gred PNG boleh disemak oleh pentadbir.</p></div>
+              <div className="subtle-panel flex items-start gap-3 px-4 py-3.5"><CircleHelp size={16} className="mt-0.5 shrink-0 text-primary" /><p className="text-xs leading-relaxed text-muted">PNG = Σ(mata nilaian × jam kredit) ÷ Σ(jam kredit). Formula kertas dalam Lampiran A digunakan bagi subjek yang disenaraikan di situ. Untuk subjek lain, masukkan markah akhir /100 atau bina kiraan kertas tersuai dengan markah maksimum dan berat pilihan. Semak format kertas dan skala gred dengan maktab anda.</p></div>
 
               <section className="panel overflow-hidden">
                 <div className="flex flex-col justify-between gap-3 border-b border-line px-4 py-4 sm:flex-row sm:items-center sm:px-6">
-                  <div><h2 className="font-semibold">Subjek SPM</h2><p className="mt-1 text-xs text-muted">Tandakan subjek yang diambil. Untuk subjek dengan formula sumber, buka “Masukkan markah kertas”; markah akhir akan dikira automatik.</p></div>
+                  <div><h2 className="font-semibold">Subjek SPM</h2><p className="mt-1 text-xs text-muted">Tandakan subjek yang diambil. Gunakan formula rasmi yang tersedia, atau tambah kertas dan tetapkan berat sendiri bagi subjek lain.</p></div>
                   <button type="button" onClick={() => setSubjectState((previous) => Object.fromEntries(Object.entries(previous).map(([name, value]) => [name, { ...value, enabled: true }])))} className="button-tertiary"><Check size={14} /> Pilih semua</button>
                 </div>
                 <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_285px]">
@@ -139,6 +144,8 @@ export function CalculatorDashboard() {
                           <div className="flex flex-col">
                             {groupSubjects.map((subject) => {
                               const state = subjectState[subject.name]
+                              const customSpecs = state.paperSpecs ?? []
+                              const paperSpecs = subject.papers ?? customSpecs
                               const mark = getSubjectMark(subject, state)
                               const current = mark === null || mark < 0 || mark > 100 ? null : gradeForMark(mark, grades)
                               const target = grades.find((grade) => grade.grade === state.target) ?? grades[1]
@@ -148,7 +155,7 @@ export function CalculatorDashboard() {
                                   <div className={`subject-row ${state.enabled ? "" : "subject-row-disabled"}`}>
                                   <button type="button" aria-label={`${state.enabled ? "Nyahpilih" : "Pilih"} ${subject.name}`} aria-pressed={state.enabled} onClick={() => updateSubject(subject.name, { enabled: !state.enabled })} className={`subject-toggle ${state.enabled ? "subject-toggle-on" : ""}`}><Check size={12} /></button>
                                   <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{subject.name}</div><div className="mt-1 text-[11px] text-muted">{current ? `Gred semasa ${current.grade}` : subject.papers ? "Kiraan kertas rasmi" : subject.compulsory ? "Subjek teras" : "Pilihan"}</div></div>
-                                  {subject.papers ? (
+                                  {paperSpecs.length > 0 ? (
                                     <div className="mark-cell" aria-label={mark === null ? `Markah akhir ${subject.name} belum lengkap` : `Markah akhir ${subject.name}: ${mark.toFixed(2)} daripada 100`}><span className="font-mono text-xs tabular-nums">{mark === null ? "—" : mark.toFixed(1)}</span><span className="text-[10px] text-muted">/100</span></div>
                                   ) : (
                                     <><label className="sr-only" htmlFor={`mark-${subject.name}`}>Markah akhir {subject.name}</label><div className="mark-cell"><input id={`mark-${subject.name}`} aria-label={`Markah akhir ${subject.name}`} type="number" inputMode="decimal" min={0} max={100} placeholder="—" value={state.mark} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { mark: event.target.value })} className="mark-input" /><span className="text-[10px] text-muted">/100</span></div></>
@@ -159,20 +166,40 @@ export function CalculatorDashboard() {
                                   <div className="target-cell"><select id={`target-${subject.name}`} aria-label={`Gred sasaran ${subject.name}`} disabled={!state.enabled} value={state.target} onChange={(event) => updateSubject(subject.name, { target: event.target.value })} className="grade-select">{grades.map((grade) => <option key={grade.grade} value={grade.grade}>{grade.grade}</option>)}</select><span className="target-mark">{target.minMark}</span></div>
                                   <div className="gap-cell" aria-label={gap === null ? "Belum ada markah semasa" : gap > 0 ? `Perlu ${gap.toFixed(1)} markah lagi` : "Sasaran dicapai"}>{gap === null ? <span className="text-muted">—</span> : gap > 0 ? <span className="gap-up"><ArrowUpRight size={13} />{gap.toFixed(1)}</span> : <span className="gap-met"><ArrowDownRight size={13} />{Math.abs(gap).toFixed(1)}</span>}</div>
                                   </div>
-                                  {subject.papers && (
+                                  {(subject.papers || paperSpecs.length > 0) && (
                                     <details className="border-t border-line/60 px-4 py-2.5 sm:px-6">
-                                      <summary className="w-fit cursor-pointer text-xs text-primary underline-offset-4 hover:underline">Masukkan markah kertas</summary>
+                                      <summary className="w-fit cursor-pointer text-xs text-primary underline-offset-4 hover:underline">Masukkan markah kertas{subject.papers ? " rasmi" : " tersuai"}</summary>
                                       <div className="grid grid-cols-2 gap-3 py-3 sm:grid-cols-4">
-                                        {subject.papers.map((paper, index) => (
-                                          <label key={paper.name} className="flex flex-col gap-1.5 text-xs text-muted">
-                                            <span>{paper.name} · maks. {paper.maxMark}{paper.weightPercent ? ` · ${paper.weightPercent}%` : ""}</span>
-                                            <input aria-label={`${paper.name} ${subject.name}`} type="number" inputMode="decimal" min={0} max={paper.maxMark} step="any" placeholder="Markah" value={state.paperMarks[index] ?? ""} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperMarks: state.paperMarks.map((value, paperIndex) => paperIndex === index ? event.target.value : value) })} className="mark-input w-full text-left" />
-                                          </label>
+                                        {paperSpecs.map((paper, index) => (
+                                          <div key={`${subject.name}-${index}`} className="flex flex-col gap-2 text-xs text-muted">
+                                            {subject.papers ? <span>{paper.name} · maks. {paper.maxMark}{paper.weightPercent ? ` · ${paper.weightPercent}%` : ""}</span> : (
+                                              <div className="flex items-center gap-1.5">
+                                                <label className="sr-only" htmlFor={`paper-name-${subject.name}-${index}`}>Nama kertas {index + 1} {subject.name}</label>
+                                                <input id={`paper-name-${subject.name}-${index}`} aria-label={`Nama kertas ${index + 1} ${subject.name}`} value={paper.name} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperSpecs: customSpecs.map((item, paperIndex) => paperIndex === index ? { ...item, name: event.target.value } : item) })} className="mark-input min-w-0 w-full text-left" />
+                                                <button type="button" aria-label={`Buang kertas ${paper.name} ${subject.name}`} disabled={!state.enabled} onClick={() => updateSubject(subject.name, { paperSpecs: customSpecs.filter((_, paperIndex) => paperIndex !== index), paperMarks: state.paperMarks.filter((_, paperIndex) => paperIndex !== index) })} className="icon-button shrink-0">×</button>
+                                              </div>
+                                            )}
+                                            {!subject.papers && <div className="flex flex-wrap items-center gap-2">
+                                              <label className="flex items-center gap-2">Maksimum
+                                                <input aria-label={`Markah maksimum ${paper.name} ${subject.name}`} type="number" min={1} max={1000} value={paper.maxMark} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperSpecs: customSpecs.map((item, paperIndex) => paperIndex === index ? { ...item, maxMark: Number(event.target.value) } : item) })} className="mark-input w-20 text-left" />
+                                              </label>
+                                              <label className="flex items-center gap-2">Berat %
+                                                <input aria-label={`Berat peratus ${paper.name} ${subject.name}`} type="number" min={0} max={100} placeholder="Opsyen" value={paper.weightPercent ?? ""} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperSpecs: customSpecs.map((item, paperIndex) => paperIndex === index ? { ...item, weightPercent: event.target.value === "" ? undefined : Number(event.target.value) } : item) })} className="mark-input w-20 text-left" />
+                                              </label>
+                                            </div>}
+                                            <label className="sr-only" htmlFor={`paper-mark-${subject.name}-${index}`}>Markah {paper.name} {subject.name}</label>
+                                            <input id={`paper-mark-${subject.name}-${index}`} aria-label={`Markah ${paper.name} ${subject.name}`} type="number" inputMode="decimal" min={0} max={paper.maxMark} step="any" placeholder="Markah diperoleh" value={state.paperMarks[index] ?? ""} disabled={!state.enabled} onChange={(event) => updateSubject(subject.name, { paperMarks: state.paperMarks.map((value, paperIndex) => paperIndex === index ? event.target.value : value) })} className="mark-input w-full text-left" />
+                                          </div>
                                         ))}
                                       </div>
-                                      <p className="text-[11px] leading-relaxed text-muted">Markah akhir dikira menggunakan formula kertas dalam Lampiran A sumber rasmi. Lengkapkan semua kertas untuk mengira PNG.</p>
+                                      {!subject.papers && <div className="flex flex-wrap items-center gap-2 pb-3">
+                                        <button type="button" disabled={!state.enabled} onClick={() => updateSubject(subject.name, { mark: "", paperSpecs: [...customSpecs, { name: `K${customSpecs.length + 1}`, maxMark: 100 }], paperMarks: [...state.paperMarks, ""] })} className="button-tertiary">Tambah kertas</button>
+                                        <p className="text-[11px] text-muted">Berat pilihan: jika semua kertas diberi berat, markah akhir ialah purata peratus berwajaran; jika tidak, jumlah markah diperoleh ÷ jumlah maksimum × 100.</p>
+                                      </div>}
+                                      {subject.papers && <p className="text-[11px] leading-relaxed text-muted">Markah akhir dikira menggunakan formula kertas dalam Lampiran A sumber rasmi. Lengkapkan semua kertas untuk mengira PNG.</p>}
                                     </details>
                                   )}
+                                  {!subject.papers && paperSpecs.length === 0 && <button type="button" disabled={!state.enabled} onClick={() => updateSubject(subject.name, { mark: "", paperSpecs: [{ name: "K1", maxMark: 100 }], paperMarks: [""] })} className="self-start px-4 pb-2.5 text-left text-[11px] text-primary underline-offset-4 hover:underline sm:px-6">Tambah formula kertas tersuai</button>}
                                 </div>
                               )
                             })}
